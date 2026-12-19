@@ -166,12 +166,16 @@ fn main() {
             match spawn_engine(&handle) {
                 Ok((url, child)) => {
                     let state = app.state::<EngineState>();
-                    if let Ok(mut slot) = state.url.lock() {
-                        *slot = url;
-                    }
-                    if let Ok(mut slot) = state.child.lock() {
-                        *slot = Some(child);
-                    }
+                    // Bind guards separately: locking inside an if-let
+                    // scrutinee keeps the State borrow alive past its
+                    // lifetime (E0597 on the first Windows build).
+                    let mut url_slot =
+                        state.url.lock().unwrap_or_else(|e| e.into_inner());
+                    *url_slot = url;
+                    drop(url_slot);
+                    let mut child_slot =
+                        state.child.lock().unwrap_or_else(|e| e.into_inner());
+                    *child_slot = Some(child);
                 }
                 Err(message) => {
                     // UI still opens and shows "engine offline" with the
@@ -194,11 +198,10 @@ fn main() {
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
             let state = app_handle.state::<EngineState>();
-            if let Ok(mut slot) = state.child.lock() {
-                if let Some(mut child) = slot.take() {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                }
+            let mut slot = state.child.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(mut child) = slot.take() {
+                let _ = child.kill();
+                let _ = child.wait();
             }
         }
     });
