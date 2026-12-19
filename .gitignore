@@ -1,0 +1,31 @@
+# Dependencies / build output
+node_modules/
+dist/
+build/
+src-tauri/target/
+*.tsbuildinfo
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Bundled runtime + model data (never commit; built/downloaded)
+runtime/
+models/
+*.safetensors
+*.pt
+*.part
+
+# Packages / installers
+*.msix
+*.msixupload
+*.msi
+*.exe
+*.zip
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

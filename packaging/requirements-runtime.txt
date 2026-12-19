@@ -1,0 +1,33 @@
+# VoiceForge Local — bundled Windows runtime dependencies (CPU edition).
+# Installed at BUILD time into the embedded Python staging dir by
+# packaging/build_windows_runtime.ps1. Nothing here is downloaded by the
+# shipped app.
+#
+# Versions follow the pinned Chatterbox source's pyproject.toml
+# (commit ab55923c, Python 3.11) with these deliberate changes:
+#   - chatterbox itself: vendored pinned source, NOT pip chatterbox-tts
+#     (0.1.7 lacks nano=True). See packaging/chatterbox-pin.json.
+#   - resemble-perth: vendored pinned commit, not git master.
+#   - gradio: dropped (only upstream demo apps use it; not imported by
+#     chatterbox.tts_turbo / mtl_tts).
+#   - torch/torchaudio: CPU wheels from the PyTorch CPU index (the build
+#     script passes --index-url https://download.pytorch.org/whl/cpu for
+#     these two lines via a separate install step; do not let pip pull
+#     the CUDA build).
+# Transitive deps are resolved by pip at build time; TODO before release:
+# freeze the full resolved set (pip freeze) from a known-good Windows
+# build into requirements-runtime.lock.txt and install from that.
+numpy>=1.24.0,<2.0.0
+librosa==0.11.0
+s3tokenizer
+transformers==5.2.0
+diffusers==0.29.0
+conformer==0.3.2
+safetensors==0.5.3
+spacy-pkuseg
+pykakasi==2.3.0
+pyloudnorm
+omegaconf
+huggingface-hub
+tokenizers
+soundfile

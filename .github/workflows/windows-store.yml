@@ -1,0 +1,84 @@
+# Windows test build + (later) MSIX packaging for Microsoft Store.
+# Run manually: GitHub repo -> Actions tab -> "Windows test build" ->
+# Run workflow. The finished build is under the run's Artifacts as
+# "voiceforge-windows-test" (zip: exe + bundled runtime folder).
+# Status 2026-12-19: first real run happens here; MSIX packing still
+# needs Partner Center identity values before a submittable package.
+name: Windows test build
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Engine tests
+        run: python -m unittest discover -s engine/tests -v
+
+      - name: Build UI
+        run: |
+          npm ci
+          npm run build
+
+      # Bundled voice-engine runtime: embedded Python 3.11 + CPU PyTorch
+      # + pinned Chatterbox/Perth source (vendored at build time) + deps.
+      # Everything executable ships inside the package; the app downloads
+      # only model-pack data at runtime (Store policy 10.2.2).
+      # TODO(first run): resolve script TODOs (embed zip hash, ffmpeg
+      # LGPL pin, VC++ app-local DLLs, Perth layout) and commit the
+      # resulting requirements lockfile.
+      - name: Build Windows runtime bundle
+        shell: pwsh
+        run: ./packaging/build_windows_runtime.ps1
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # The Tauri shell spawns runtime/python/python.exe
+      # engine/run_server.py as a sidecar on a free port (see
+      # src-tauri/src/main.rs) and kills it on exit.
+      - name: Build Tauri app (no installer bundle yet)
+        run: npx tauri build --no-bundle
+
+      # Test-build layout the shell already understands: the exe with a
+      # runtime/ folder beside it. Zip both; unzip anywhere and run the
+      # exe. Unsigned test build: Windows SmartScreen may warn
+      # (More info -> Run anyway). The Store MSIX will be signed by
+      # Microsoft, so end users will not see this.
+      - name: Stage test build zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force build/test-build | Out-Null
+          Copy-Item src-tauri/target/release/voiceforge-local.exe `
+            build/test-build/VoiceForgeLocal.exe
+          Copy-Item build/runtime build/test-build/runtime -Recurse
+          Compress-Archive -Path build/test-build/* `
+            -DestinationPath build/voiceforge-windows-test.zip
+          Get-Item build/voiceforge-windows-test.zip |
+            Select-Object Name, Length
+
+      - name: Upload Windows test build
+        uses: actions/upload-artifact@v4
+        with:
+          name: voiceforge-windows-test
+          path: |
+            build/voiceforge-windows-test.zip
+            build/runtime/RUNTIME-MANIFEST.txt
+          retention-days: 14
+
+      # TODO(Store): pack MSIX with winapp/MakeAppx using Partner Center
+      # identity (repo variables MSIX_IDENTITY_NAME, MSIX_PUBLISHER,
+      # MSIX_PUBLISHER_DISPLAY_NAME). The .msix is submitted unsigned;
+      # Microsoft re-signs it.
