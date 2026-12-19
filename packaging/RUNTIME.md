@@ -1,9 +1,12 @@
 # Windows runtime bundle — plan and status
 
-Goal: English Light (Chatterbox Nano) real generation on a CPU-only
-Windows PC (target: 16 GB RAM, Intel UHD, no NVIDIA GPU), fully offline
-after the one-time pack GET download. Everything executable ships inside
-the MSIX; only model-pack **data** downloads in-app.
+Goal: English Light (Chatterbox Nano) real generation on Windows —
+NVIDIA GPU by default when present, CPU fallback when not (user
+instruction 2026-12-19; the user reports an ~8 GB dedicated GPU) — fully
+offline after the one-time pack GET download. Everything executable
+ships inside the MSIX; only model-pack **data** downloads in-app.
+First real generation: 2026-12-19 on the user's PC, 33 s audio in ~2 min
+on CPU (the old CPU-only bundle could not see any GPU).
 
 Status 2026-12-19: foundation pinned and scripted, **not yet built or
 run on Windows** (prototype VM is Linux, no Windows toolchain). No fake
@@ -18,7 +21,7 @@ errors.
 | Perth watermarker | `resemble-ai/Perth` commit `ff1c8ac55a976971245cdd53c18d6131ca00d993` | MIT |
 | English Light model | `ResembleAI/chatterbox-nano` revision `71ccd1d0081b430592cea481f4307e764e07bc64` | MIT |
 | Python | embedded 3.11.9 amd64 (~11 MiB zip) | PSF |
-| PyTorch | `torch==2.6.0` + `torchaudio==2.6.0`, **CPU wheels** (`download.pytorch.org/whl/cpu`, ~200 MB class for torch) | BSD |
+| PyTorch | `torch==2.6.0` + `torchaudio==2.6.0`, **CUDA cu124 wheels** (`download.pytorch.org/whl/cu124`; torch wheel 2,532,350,702 B measured 2026-12-19 vs 206,540,444 B for +cpu; runs on CPU when no GPU/driver) | BSD |
 | Other deps | `packaging/requirements-runtime.txt` (upstream pyproject versions; gradio dropped) | various |
 
 Why pinned source, not pip: `chatterbox-tts` 0.1.7 has no `nano=True`.
@@ -65,7 +68,7 @@ generation cannot reach the network.
 ## Bundle build
 
 `packaging/build_windows_runtime.ps1` (Windows / `windows-latest` CI):
-embedded Python → pip (build-time) → CPU torch → requirements →
+embedded Python → pip (build-time) → CUDA torch → requirements →
 vendor pinned source → copy engine → ffmpeg + VC++ DLLs (TODOs in
 script) → import smoke checks (`torch`, nano loader signature) →
 `RUNTIME-MANIFEST.txt` with total size + `pip freeze`.
@@ -79,8 +82,10 @@ VC++ 2015–2022 x64 (`msvcp140.dll` etc.). Plan: app-local DLL copies
 next to `python.exe`. TODO: verify on a clean Windows VM without the
 redistributable installed.
 
-Expected MSIX size: several hundred MB (torch CPU + deps dominate).
-Measure on first build; strip only with a re-test.
+Expected MSIX size: roughly 3 GB class (CUDA/cuDNN DLLs dominate;
+test artifact zip ~2.9 GB vs ~0.48 GB for the old CPU bundle).
+Safe trims only: torch headers, .lib import libraries, __pycache__ —
+never DLLs. Measure on the GPU build; strip more only with a re-test.
 
 ## Still to do (in order)
 

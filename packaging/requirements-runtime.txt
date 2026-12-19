@@ -1,4 +1,4 @@
-# VoiceForge Local — bundled Windows runtime dependencies (CPU edition).
+# VoiceForge Local — bundled Windows runtime dependencies (GPU+CPU edition).
 # Installed at BUILD time into the embedded Python staging dir by
 # packaging/build_windows_runtime.ps1. Nothing here is downloaded by the
 # shipped app.
@@ -10,10 +10,9 @@
 #   - resemble-perth: vendored pinned commit, not git master.
 #   - gradio: dropped (only upstream demo apps use it; not imported by
 #     chatterbox.tts_turbo / mtl_tts).
-#   - torch/torchaudio: CPU wheels from the PyTorch CPU index (the build
-#     script passes --index-url https://download.pytorch.org/whl/cpu for
-#     these two lines via a separate install step; do not let pip pull
-#     the CUDA build).
+#   - torch/torchaudio: CUDA cu124 wheels from the PyTorch cu124 index
+#     (the build script installs them in a separate step; GPU by default
+#     on NVIDIA PCs, automatic CPU fallback when no GPU/driver).
 # Transitive deps are resolved by pip at build time; TODO before release:
 # freeze the full resolved set (pip freeze) from a known-good Windows
 # build into requirements-runtime.lock.txt and install from that.

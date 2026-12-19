@@ -31,7 +31,7 @@ interface Pack {
 }
 
 const PACKS: Pack[] = [
-  { id: 'english-light', name: 'English Light', tagline: 'Fast and gentle on CPU PCs', size: '1.94 GB', badge: 'Recommended' },
+  { id: 'english-light', name: 'English Light', tagline: 'Fast on GPU, gentle on CPU PCs', size: '1.94 GB', badge: 'Recommended' },
   { id: 'english-pro', name: 'English Pro', tagline: 'Best English quality · emotion tags like [laugh]', size: '~3.0 GB' },
   { id: 'multilingual', name: 'Multilingual', tagline: '23 languages in one pack, Hindi included', size: '~3.2 GB' },
   { id: 'hindi-special', name: 'Hindi Special', tagline: 'Dedicated Hindi model for stronger delivery', size: '~3.2 GB' },
@@ -108,9 +108,9 @@ function chunkCount(text: string): number {
   let current = 0;
   for (const s of sentences) {
     if (current === 0) { chunks += 1; current = s.length; }
-    else if (current + 1 + s.length <= 250) current += 1 + s.length;
+    else if (current + 1 + s.length <= 220) current += 1 + s.length;
     else { chunks += 1; current = s.length; }
-    while (current > 300) { chunks += 1; current -= 300; }
+    while (current > 250) { chunks += 1; current -= 250; }
   }
   return Math.max(chunks, text.trim() ? 1 : 0);
 }
@@ -138,6 +138,7 @@ export default function App() {
   const [page, setPage] = useState<Page>('studio');
   const [state, setState] = useState<Persisted>(loadState);
   const [engineOnline, setEngineOnline] = useState<boolean | null>(null);
+  const [deviceLabel, setDeviceLabel] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
   const [generating, setGenerating] = useState(false);
@@ -168,8 +169,17 @@ export default function App() {
       try {
         const health = await fetch(`${ENGINE}/health`);
         if (!health.ok) throw new Error('engine unhealthy');
+        const healthData = await health.json().catch(() => null);
         if (cancelled) return;
         setEngineOnline(true);
+        // Show exactly what generation will run on, so the user can see
+        // whether their GPU is being used (GPU by default, CPU fallback).
+        const dev = healthData?.device;
+        if (dev?.device === 'cuda' && dev.gpu_name) {
+          setDeviceLabel(`GPU · ${dev.gpu_name}${dev.vram_gb ? ` · ${dev.vram_gb} GB` : ''}`);
+        } else if (dev) {
+          setDeviceLabel('CPU mode');
+        }
         // Installed state is verified by the engine on disk, not trusted
         // from localStorage (a simulated install must not survive here).
         const packsRes = await fetch(`${ENGINE}/packs`);
@@ -427,18 +437,13 @@ export default function App() {
     setGenerating(true);
     setGenProgress(0);
     setLastItem(null);
-    const steps = ['Preparing your voice', 'Reading each sentence', 'Blending the audio', 'Almost there'];
-    let pct = 0;
-    const timer = window.setInterval(() => {
-      pct = Math.min(92, pct + Math.random() * 9 + 4);
-      setGenProgress(pct);
-      setGenStatus(`${steps[Math.min(3, Math.floor(pct / 28))]} · ${Math.floor(pct)}%`);
-    }, 340);
+    setGenStatus('Preparing your voice…');
     try {
       const res = await fetch(`${ENGINE}/generate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          async: true,
           text: state.script,
           voice_id: activeVoice.samplePath ? activeVoice.id : undefined,
           voice_sample_path: activeVoice.samplePath ?? '',
@@ -452,12 +457,31 @@ export default function App() {
           },
         }),
       });
-      const data = await res.json();
-      window.clearInterval(timer);
+      let data = await res.json();
       if (!res.ok) {
         const err = data?.error;
         setGenProgress(0);
         setGenStatus('Generation did not run');
+        setNotice(err ? `${err.message}${err.hint ? ` ${err.hint}` : ''}` : 'The engine returned an error.');
+        return;
+      }
+      // Real chunk progress from the engine (part X of Y), polled until
+      // done/error. Long scripts run many minutes; no fake progress bar.
+      while (data.state === 'running') {
+        const total = data.chunks_total || 0;
+        const done = data.chunks_done || 0;
+        setGenProgress(total ? Math.round((done / total) * 100) : 0);
+        setGenStatus(total
+          ? `Creating part ${Math.min(done + 1, total)} of ${total}${deviceLabel ? ` · ${deviceLabel}` : ''}`
+          : 'Preparing your voice…');
+        await new Promise((r) => window.setTimeout(r, 900));
+        const statusRes = await fetch(`${ENGINE}/generate/status`);
+        data = await statusRes.json();
+      }
+      if (data.state === 'error') {
+        const err = data.error;
+        setGenProgress(0);
+        setGenStatus('Generation did not finish');
         setNotice(err ? `${err.message}${err.hint ? ` ${err.hint}` : ''}` : 'The engine returned an error.');
         return;
       }
@@ -475,7 +499,6 @@ export default function App() {
       patch({ library: [item, ...state.library] });
       setLastItem(item);
     } catch {
-      window.clearInterval(timer);
       setGenProgress(0);
       setGenStatus('Engine offline');
       setNotice('The local engine is not running, so no audio was generated. Start it with “npm run engine”. Real generation also needs the bundled Chatterbox runtime and a downloaded pack — this prototype never fakes audio.');
@@ -563,6 +586,9 @@ export default function App() {
           <span className={`dot ${engineOnline ? 'ok' : ''}`} aria-hidden="true" />
           {engineOnline === null ? 'Checking engine…' : engineOnline ? 'Engine connected' : 'Prototype mode'}
         </div>
+        {engineOnline && deviceLabel && (
+          <div className="device-status" role="status">{deviceLabel}</div>
+        )}
         <div className="credit">
           Created by{' '}
           <a href={CREATOR_URL} target="_blank" rel="noreferrer">{CREATOR_NAME}</a>

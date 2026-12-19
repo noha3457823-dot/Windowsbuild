@@ -33,7 +33,9 @@ jobs:
           npm ci
           npm run build
 
-      # Bundled voice-engine runtime: embedded Python 3.11 + CPU PyTorch
+      # Bundled voice-engine runtime: embedded Python 3.11 + CUDA PyTorch
+      # (cu124: GPU by default on NVIDIA PCs, CPU fallback elsewhere;
+      # artifact is ~2.9 GB because of the CUDA DLLs)
       # + pinned Chatterbox/Perth source (vendored at build time) + deps.
       # Everything executable ships inside the package; the app downloads
       # only model-pack data at runtime (Store policy 10.2.2).

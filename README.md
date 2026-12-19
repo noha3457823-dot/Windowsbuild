@@ -125,7 +125,7 @@ PyTorch + Chatterbox  ←  model packs downloaded once (data only, verified)
 
 | Pack | Model | Size (approx) | Notes |
 |---|---|---|---|
-| English Light | Chatterbox Nano 110M | 1.94 GB (pinned) | CPU-friendly; recommended first |
+| English Light | Chatterbox Nano 110M | 1.94 GB (pinned) | GPU by default, CPU fallback; recommended first |
 | English Pro | Chatterbox Turbo 350M | ~3.0 GB | Emotion tags like `[laugh]` |
 | Multilingual | Chatterbox Multilingual V3 500M | ~3.2 GB | 23 languages in one pack (Hindi incl.; no Bangla) |
 | Hindi Special | Chatterbox-Multilingual-hi 500M | ~3.2 GB | Dedicated Hindi |
@@ -148,7 +148,8 @@ AI-voice marking, report path for inappropriate output.
 1. ~~Pin English Light~~ done 2026-12-19 (see `packaging/RUNTIME.md`);
    pin the other packs the same way before enabling their GET.
 2. First Windows run of `packaging/build_windows_runtime.ps1` (embedded
-   Python 3.11 + CPU PyTorch + vendored pinned Chatterbox/Perth source +
+   Python 3.11 + CUDA PyTorch (cu124, GPU default / CPU fallback) +
+   vendored pinned Chatterbox/Perth source +
    FFmpeg LGPL + VC++ app-local DLLs); resolve its TODOs, freeze the
    requirements lockfile, measure MSIX size.
 3. ~~Wire Tauri shell to spawn/kill the sidecar and pass its port to the

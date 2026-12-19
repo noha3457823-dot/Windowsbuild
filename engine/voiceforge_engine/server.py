@@ -15,7 +15,9 @@ Endpoints:
   POST   /voices/sample                  (base64 audio -> app-data file)
   GET    /voices/<id>/sample             (sample audio for playback)
   DELETE /voices/<id>
-  POST   /generate                       (voice_id or voice_sample_path)
+  POST   /generate                       (voice_id or voice_sample_path;
+                                          {"async": true} -> 202 + job)
+  GET    /generate/status                (async job: chunk progress)
   GET    /files/output.wav
 
 All errors are structured JSON. No audio is ever fabricated.
@@ -35,7 +37,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from . import __version__
-from .adapter import GenerateRequest, generate
+from .adapter import GenerateRequest, device_info, generate
 from .chunking import chunk_text, estimate_seconds
 from .downloader import download_file
 from .errors import EngineError
@@ -139,11 +141,67 @@ class DownloadManager:
                       error={"code": "INTERNAL", "message": str(exc)})
 
 
+class GenerateManager:
+    """One async generation job with real chunk progress.
+
+    A 2,000-word script is ~55 chunks and can run for many minutes; the
+    UI polls /generate/status and shows "part X of Y" instead of a fake
+    progress bar. The synchronous POST /generate path stays for tests
+    and simple callers.
+    """
+
+    def __init__(self, models_dir: Path, output_dir: Path):
+        self.models_dir = Path(models_dir)
+        self.output_dir = Path(output_dir)
+        self._lock = threading.Lock()
+        self._job: dict = {"state": "idle"}
+
+    def status(self) -> dict:
+        with self._lock:
+            return dict(self._job)
+
+    def start(self, req: GenerateRequest) -> dict:
+        with self._lock:
+            if self._job.get("state") == "running":
+                raise EngineError(
+                    "GENERATION_BUSY",
+                    "A generation is already running.",
+                    hint="Wait for it to finish, then generate again.")
+            self._job = {"state": "running", "chunks_done": 0,
+                         "chunks_total": len(chunk_text(req.text)),
+                         "error": None}
+        threading.Thread(target=self._run, args=(req,), daemon=True,
+                         name="generate").start()
+        return self.status()
+
+    def _run(self, req: GenerateRequest) -> None:
+        def progress(done, total):
+            with self._lock:
+                self._job.update(chunks_done=done, chunks_total=total)
+        try:
+            out = generate(req, self.models_dir, self.output_dir,
+                           progress=progress)
+            with self._lock:
+                self._job.update(
+                    state="done", output_path=str(out),
+                    chunks_done=self._job.get("chunks_total", 0),
+                    estimated_seconds=estimate_seconds(req.text))
+        except EngineError as exc:
+            with self._lock:
+                self._job.update(state="error", error=exc.to_dict())
+        except Exception as exc:
+            with self._lock:
+                self._job.update(state="error",
+                                 error={"code": "INTERNAL",
+                                        "message": str(exc)})
+
+
 def make_handler(data_dir: Path):
     data_dir = Path(data_dir)
     models_dir = data_dir / "models"
     store = VoiceStore(data_dir)
     downloads = DownloadManager(models_dir)
+    generate_jobs = GenerateManager(models_dir, data_dir / "output")
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -187,7 +245,10 @@ def make_handler(data_dir: Path):
             try:
                 if path == "/health":
                     self._send(200, {"ok": True, "version": __version__,
-                                     "data_dir": str(data_dir)})
+                                     "data_dir": str(data_dir),
+                                     "device": device_info()})
+                elif path == "/generate/status":
+                    self._send(200, generate_jobs.status())
                 elif path == "/packs":
                     packs = []
                     for pack in CATALOG:
@@ -278,10 +339,13 @@ def make_handler(data_dir: Path):
                         pack_id=body.get("pack_id", "english-light"),
                         language=body.get("language", "en"),
                         settings=body.get("settings"))
-                    out = generate(req, models_dir, data_dir / "output")
-                    self._send(200, {"ok": True, "output_path": str(out),
-                                     "chunks": len(chunk_text(text)),
-                                     "estimated_seconds": estimate_seconds(text)})
+                    if body.get("async"):
+                        self._send(202, generate_jobs.start(req))
+                    else:
+                        out = generate(req, models_dir, data_dir / "output")
+                        self._send(200, {"ok": True, "output_path": str(out),
+                                         "chunks": len(chunk_text(text)),
+                                         "estimated_seconds": estimate_seconds(text)})
                 else:
                     self._send(404, {"error": {"code": "NOT_FOUND", "message": path}})
             except EngineError as exc:

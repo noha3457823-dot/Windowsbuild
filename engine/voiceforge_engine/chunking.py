@@ -1,15 +1,17 @@
 """Sentence chunking for Chatterbox generation.
 
 One generation call caps at roughly 40 seconds of audio, so long narration
-is split into sentence chunks (target 100-250 chars, hard max 300), generated
-separately and joined. Rules carried over from the Kaggle workflow.
+is split into sentence chunks, generated separately and joined. Rules
+carried over from the Kaggle workflow, tightened 2026-12-19 for the
+2,000-word reliability requirement: target max 220 chars, hard max 250 —
+smaller chunks truncate less often and a failed chunk retries cheaply.
 """
 from __future__ import annotations
 
 import re
 
-TARGET_MAX = 250
-HARD_MAX = 300
+TARGET_MAX = 220
+HARD_MAX = 250
 MAX_WORDS_PER_GENERATION = 2000
 
 # Sentence terminators: Latin, Bengali danda, Devanagari danda, CJK, ellipsis.

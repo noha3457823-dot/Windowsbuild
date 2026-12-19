@@ -6,7 +6,7 @@
 # Layout produced:
 #   build/runtime/
 #     python/            embedded Python 3.11 (python.exe, DLLs, Lib)
-#     site-packages/     torch CPU, deps, vendored chatterbox + perth
+#     site-packages/     torch CUDA (cu124), deps, vendored chatterbox + perth
 #     engine/            our voiceforge_engine package + run_server.py
 #     ffmpeg/            ffmpeg.exe (LGPL build) for sample decoding
 #     VENDORED.json      pinned upstream commits actually vendored
@@ -60,12 +60,44 @@ $Py = Join-Path $Staging "python\python.exe"
 Invoke-WebRequest "https://bootstrap.pypa.io/get-pip.py" -OutFile "$env:TEMP\get-pip.py"
 Invoke-Checked "get-pip" { & $Py "$env:TEMP\get-pip.py" --no-warn-script-location }
 
-# --- 3. CPU PyTorch (never the CUDA build) --------------------------------
-# torch 2.6.0+cpu win_amd64 wheel is ~200 MB class; torchaudio much smaller.
-# Exact sizes are recorded in RUNTIME-MANIFEST.txt by the build.
+# --- 3. CUDA PyTorch (GPU by default, CPU fallback) ------------------------
+# User instruction 2026-12-19: PCs with an NVIDIA GPU must use it by
+# default; no GPU -> CPU. One build does both only with the CUDA wheel:
+# torch 2.6.0+cu124 runs on CPU when no GPU/driver is present
+# (torch.cuda.is_available() is simply False), while the old +cpu wheel
+# could never touch a GPU.
+# SIZE COST (measured 2026-12-19, wheel download sizes):
+#   torch 2.6.0+cu124 cp311 win_amd64 = 2,532,350,702 bytes (~2.53 GB)
+#   torch 2.6.0+cpu   cp311 win_amd64 =   206,540,444 bytes (~0.21 GB)
+#   torchaudio cu124 ~4.2 MB. Unpacked runtime grows by roughly 5 GB
+#   (CUDA/cuDNN DLLs); the test artifact zip grows from ~0.48 GB to
+#   roughly 2.9 GB, and an MSIX would be in the same class. That is the
+#   price of one build for GPU + CPU PCs; a separate CPU-only Store
+#   edition remains an option if download size hurts.
+# Driver note: CUDA 12.4 needs NVIDIA driver >= 551.78; older drivers
+# report cuda unavailable and the app falls back to CPU automatically.
 Invoke-Checked "pip install torch" { & $Py -m pip install --target (Join-Path $Staging "site-packages") `
-  --index-url https://download.pytorch.org/whl/cpu `
+  --index-url https://download.pytorch.org/whl/cu124 `
   "torch==$TorchVersion" "torchaudio==$TorchVersion" }
+
+# Safe trims only (no DLL removal -- CUDA/cuDNN DLLs are all kept, even
+# ones that look unused; guessing there breaks generation on user PCs):
+# C++ headers and import libraries are build-time only, __pycache__ is
+# regenerated. The smoke check below runs AFTER trimming, so a bad trim
+# fails CI, not the user.
+$SitePackages = Join-Path $Staging "site-packages"
+$TrimTargets = @(
+  (Join-Path $SitePackages "torch\include"),
+  (Join-Path $SitePackages "torchaudio\include")
+)
+foreach ($t in $TrimTargets) {
+  if (Test-Path $t) { Remove-Item $t -Recurse -Force }
+}
+Get-ChildItem (Join-Path $SitePackages "torch\lib") -Filter "*.lib" -ErrorAction SilentlyContinue |
+  Remove-Item -Force
+Get-ChildItem $SitePackages -Directory -Recurse -Filter "__pycache__" -ErrorAction SilentlyContinue |
+  Remove-Item -Recurse -Force
+Write-Host "trimmed build-time-only files (headers, .lib, __pycache__); all DLLs kept"
 
 # --- 4. Remaining runtime dependencies ------------------------------------
 Invoke-Checked "pip install requirements" { & $Py -m pip install --target (Join-Path $Staging "site-packages") `
@@ -97,6 +129,9 @@ Write-Host "TODO: stage pinned LGPL ffmpeg.exe into $Staging\ffmpeg"
 # engine starts on a clean Windows VM with no VC++ redist installed.
 
 # --- 9. Smoke check + manifest ---------------------------------------------
+# CI runners have no GPU: cuda False here is EXPECTED, not a failure.
+# On a user PC with an NVIDIA GPU + recent driver this prints True and
+# the app sidebar shows the GPU name.
 Invoke-Checked "smoke: torch" { & $Py -c "import torch; print('torch', torch.__version__, 'cuda', torch.cuda.is_available())" }
 # Import EVERY submodule of the vendored packages, not just the loader
 # class: a missing dependency must fail here in CI, not on the user's

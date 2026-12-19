@@ -39,13 +39,15 @@ No cargo/Windows toolchain exists on the prototype VM.
 
 ## Bundle size reality
 
-- CPU runtime (embedded Python + CPU PyTorch + deps + FFmpeg) will make the
-  MSIX several hundred MB. That is acceptable for Store delivery but must be
-  measured; strip unused torch components where safe.
-- CUDA runtime would add multiple GB — do **not** bundle it in v1. Standard
-  CPU edition first; NVIDIA acceleration as a later separate edition/pack
-  only if it can be done without violating the no-downloaded-code rule
-  (i.e. shipped in-package, not fetched at runtime).
+- UPDATED 2026-12-19 (user instruction): GPU by default where an NVIDIA
+  GPU exists, CPU fallback elsewhere, in ONE build. That means CUDA
+  PyTorch (cu124) in the package: torch wheel alone is 2.53 GB download
+  (vs 0.21 GB CPU wheel), so the MSIX will be roughly 3 GB class and the
+  unpacked install ~6 GB class. Acceptable only if Store delivery/listing
+  discloses it; a separate small CPU-only edition is still possible later
+  (two listings/packages), but the single-build GPU+CPU behaviour is the
+  current product decision. CUDA code must ship in-package — it can never
+  be downloaded at runtime (no-downloaded-code rule).
 
 ## Build pipeline (draft)
 

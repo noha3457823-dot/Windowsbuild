@@ -97,6 +97,34 @@ class ServerTests(unittest.TestCase):
         self.assertEqual((status, body["error"]["code"]),
                          (400, "MANIFEST_INCOMPLETE"))
 
+    def test_health_reports_device_and_async_generate_job(self):
+        status, body = call(self.base, "GET", "/health")
+        self.assertEqual(status, 200)
+        self.assertIn(body["device"]["device"], ("cpu", "cuda"))
+        # Async job: fails honestly (no pack/runtime here) but reports
+        # chunk progress fields instead of hanging the request.
+        status, body = call(self.base, "POST", "/voices/sample", {
+            "name": "Mine", "filename": "mine.wav", "duration_seconds": 20,
+            "consent_confirmed": True,
+            "audio_base64": base64.b64encode(b"RIFF-fake").decode()})
+        voice = body["voice"]
+        status, body = call(self.base, "POST", "/generate", {
+            "async": True, "text": "Hello world. Another sentence here.",
+            "voice_id": voice["id"], "pack_id": "english-light",
+            "language": "en"})
+        self.assertEqual(status, 202)
+        self.assertEqual(body["state"], "running")
+        self.assertGreaterEqual(body["chunks_total"], 1)
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            status, body = call(self.base, "GET", "/generate/status")
+            if body["state"] != "running":
+                break
+            time.sleep(0.05)
+        self.assertEqual(body["state"], "error")
+        self.assertIn(body["error"]["code"],
+                      ("RUNTIME_MISSING", "MODEL_NOT_INSTALLED"))
+
 
 class DownloadManagerTests(unittest.TestCase):
     def test_real_download_progress_and_installed(self):

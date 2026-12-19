@@ -105,6 +105,11 @@ button:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
 }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); opacity: 0.5; }
 .dot.ok { background: #30d158; opacity: 1; }
+.device-status {
+  margin-top: 4px; padding: 0 10px 0 28px;
+  font-size: 11px; color: var(--muted); font-weight: 550;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 
 /* Main */
 .main { padding: 38px 40px 48px; min-width: 0; max-width: 760px; }
