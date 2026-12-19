@@ -31,3 +31,11 @@ omegaconf
 huggingface-hub
 tokenizers
 soundfile
+# Direct imports of the pinned chatterbox/perth source that previously
+# arrived only transitively (or not at all). Explicit since the first
+# Windows test, where the vendored perth package was missing entirely:
+einops
+scipy
+tqdm
+PyYAML>=6.0
+pydub>=0.25.1

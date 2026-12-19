@@ -81,9 +81,10 @@ def _load_model(pack: Pack, models_dir: Path):
     except ImportError as exc:
         raise EngineError(
             "RUNTIME_MISSING",
-            "The local voice engine runtime (PyTorch/Chatterbox) is not installed.",
-            hint="In the Store build this runtime is bundled inside the app. "
-                 "This prototype does not bundle it yet.") from exc
+            "The local voice engine runtime (PyTorch) could not be loaded: "
+            f"{exc!r}",
+            hint="The bundled runtime is incomplete or a DLL it needs is "
+                 "missing. The detail above names the exact module/DLL.") from exc
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     try:
@@ -97,11 +98,14 @@ def _load_model(pack: Pack, models_dir: Path):
         from chatterbox.mtl_tts import ChatterboxMultilingualTTS
         return ChatterboxMultilingualTTS.from_local(pack_dir, device)
     except ImportError as exc:
+        # Include the real cause: on the first Windows test this hid a
+        # missing vendored 'perth' package behind a generic message.
         raise EngineError(
             "RUNTIME_MISSING",
-            "The bundled Chatterbox source is not available in this environment.",
-            hint="Bundled with the Store build (pinned source, see "
-                 "packaging/chatterbox-pin.json); not part of this prototype.") from exc
+            "The bundled voice engine could not be loaded: "
+            f"{exc!r}",
+            hint="A bundled module or DLL is missing from the app runtime. "
+                 "The detail above names it exactly; please report it.") from exc
 
 
 def _filtered_kwargs(fn, wanted: dict) -> dict:
@@ -148,7 +152,14 @@ def generate(req: GenerateRequest, models_dir: Path, work_dir: Path,
     chunks = chunk_text(req.text)
     model = _load_model(pack, Path(models_dir))
 
-    import torchaudio  # lazy; only reached with a real runtime installed
+    try:
+        import torchaudio  # lazy; only reached with a real runtime installed
+    except ImportError as exc:
+        raise EngineError(
+            "RUNTIME_MISSING",
+            f"The bundled audio library could not be loaded: {exc!r}",
+            hint="A bundled module or DLL is missing from the app runtime. "
+                 "The detail above names it exactly; please report it.") from exc
 
     work_dir = Path(work_dir)
     work_dir.mkdir(parents=True, exist_ok=True)

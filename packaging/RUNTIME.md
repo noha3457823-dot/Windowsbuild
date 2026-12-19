@@ -28,7 +28,19 @@ Aug 2026 (archive, MIT) — maintenance is ours from here.
 
 Record: `packaging/chatterbox-pin.json`. Vendor step:
 `packaging/vendor_chatterbox.py` (build-time clone + checkout + HEAD
-verify + copy `src/chatterbox`, `perth`, licences into staging).
+verify + copy `src/chatterbox`, `src/perth`, licences into staging).
+
+> First Windows test (2026-12-19): the app ran, Engine connected,
+> English Light installed, sample saved — but Generate failed with a
+> generic "bundled Chatterbox source not available". Root cause: the
+> vendor step looked for `perth/` at the Perth repo root (it is
+> `src/perth`), exited, and `build_windows_runtime.ps1` never checked
+> native exit codes, so CI stayed green and shipped an app with no
+> perth package; `import perth` then failed inside `tts_turbo`.
+> Fixed: correct vendor path, every native build step is
+> exit-code-checked, CI smoke imports every chatterbox/perth
+> submodule and constructs the watermarker, and adapter errors now
+> surface the real ImportError detail in the UI.
 
 ## English Light pack (GET download, data only)
 
@@ -74,7 +86,7 @@ Measure on first build; strip only with a re-test.
 
 1. First Windows run of `build_windows_runtime.ps1` (CI or dev PC);
    fix TODOs (embed zip hash, get-pip, ffmpeg pin, VC++ DLL list,
-   Perth layout at pinned commit).
+   embed/get-pip hashes, ffmpeg pin, VC++ DLL list).
 2. Freeze resolved deps into `requirements-runtime.lock.txt`.
 3. Tauri shell spawns `runtime/python/python.exe engine/run_server.py`,
    passes port to UI; voice samples move from localStorage to app-data

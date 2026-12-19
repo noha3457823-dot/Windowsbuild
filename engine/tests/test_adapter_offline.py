@@ -63,6 +63,35 @@ class AdapterOfflineTests(unittest.TestCase):
                 self.assertEqual(os.environ.get("TRANSFORMERS_OFFLINE"), "1")
             self.assertEqual(calls, [("from_local", pack_dir, "cpu", True)])
 
+    def test_import_error_detail_is_surfaced(self):
+        # First Windows test: a missing vendored 'perth' package hid
+        # behind a generic message. The real cause must reach the UI.
+        calls = []
+        mods = _fake_modules(calls)
+
+        class BrokenTurbo:
+            @classmethod
+            def from_local(cls, *a, **k):
+                raise ImportError("No module named 'perth'")
+
+        mods["chatterbox.tts_turbo"].ChatterboxTurboTTS = BrokenTurbo
+        with tempfile.TemporaryDirectory() as tmp:
+            pack, _ = self._make_pack(tmp)
+            with mock.patch.dict(sys.modules, mods):
+                with self.assertRaises(EngineError) as ctx:
+                    adapter._load_model(pack, Path(tmp))
+            self.assertEqual(ctx.exception.code, "RUNTIME_MISSING")
+            self.assertIn("No module named 'perth'", ctx.exception.message)
+
+    def test_torch_import_error_detail_is_surfaced(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pack, _ = self._make_pack(tmp)
+            with mock.patch.dict(sys.modules, {"torch": None}):
+                with self.assertRaises(EngineError) as ctx:
+                    adapter._load_model(pack, Path(tmp))
+            self.assertEqual(ctx.exception.code, "RUNTIME_MISSING")
+            self.assertIn("torch", ctx.exception.message)
+
     def test_missing_pack_files_reported_before_runtime(self):
         pack = get_pack("english-light")
         with tempfile.TemporaryDirectory() as tmp:

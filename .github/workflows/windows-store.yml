@@ -37,9 +37,10 @@ jobs:
       # + pinned Chatterbox/Perth source (vendored at build time) + deps.
       # Everything executable ships inside the package; the app downloads
       # only model-pack data at runtime (Store policy 10.2.2).
-      # TODO(first run): resolve script TODOs (embed zip hash, ffmpeg
-      # LGPL pin, VC++ app-local DLLs, Perth layout) and commit the
-      # resulting requirements lockfile.
+      # TODO: resolve remaining script TODOs (embed zip hash, ffmpeg
+      # LGPL pin, VC++ app-local DLLs) and commit the resulting
+      # requirements lockfile. The script exit-code-checks every
+      # native step and smokes all chatterbox/perth submodule imports.
       - name: Build Windows runtime bundle
         shell: pwsh
         run: ./packaging/build_windows_runtime.ps1

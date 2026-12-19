@@ -12,9 +12,21 @@
 #     VENDORED.json      pinned upstream commits actually vendored
 #     RUNTIME-MANIFEST.txt  versions + sizes for the build record
 #
-# UNTESTED as of 2026-12-19: written on Linux, first run must be on
-# Windows / windows-latest CI. Steps marked TODO need that first run.
+# First CI run 2026-12-19 produced a working app but silently shipped
+# without the vendored perth package (wrong vendor path + unchecked
+# native exit codes). Both fixed; every native call is Invoke-Checked
+# and the smoke imports all chatterbox/perth submodules.
 $ErrorActionPreference = "Stop"
+# Native commands (python/pip) do NOT stop the script on failure by
+# default, even with ErrorActionPreference=Stop. The first Windows
+# build shipped without the vendored perth package because vendor +
+# smoke failures were silently ignored. Every native call below goes
+# through Invoke-Checked, which throws on a non-zero exit code.
+function Invoke-Checked {
+  param([string]$What, [scriptblock]$Cmd)
+  & $Cmd
+  if ($LASTEXITCODE -ne 0) { throw "$What failed with exit code $LASTEXITCODE" }
+}
 $Root = Split-Path -Parent $PSScriptRoot
 $Staging = Join-Path $Root "build\runtime"
 $PythonVersion = "3.11.9"   # embeddable zip exists for 3.11.x (~11 MiB)
@@ -46,21 +58,21 @@ $Py = Join-Path $Staging "python\python.exe"
 # TODO(first Windows run): pin get-pip.py hash, or bootstrap pip from the
 # runner's Python with `python -m pip install --target`.
 Invoke-WebRequest "https://bootstrap.pypa.io/get-pip.py" -OutFile "$env:TEMP\get-pip.py"
-& $Py "$env:TEMP\get-pip.py" --no-warn-script-location
+Invoke-Checked "get-pip" { & $Py "$env:TEMP\get-pip.py" --no-warn-script-location }
 
 # --- 3. CPU PyTorch (never the CUDA build) --------------------------------
 # torch 2.6.0+cpu win_amd64 wheel is ~200 MB class; torchaudio much smaller.
 # Exact sizes are recorded in RUNTIME-MANIFEST.txt by the build.
-& $Py -m pip install --target (Join-Path $Staging "site-packages") `
+Invoke-Checked "pip install torch" { & $Py -m pip install --target (Join-Path $Staging "site-packages") `
   --index-url https://download.pytorch.org/whl/cpu `
-  "torch==$TorchVersion" "torchaudio==$TorchVersion"
+  "torch==$TorchVersion" "torchaudio==$TorchVersion" }
 
 # --- 4. Remaining runtime dependencies ------------------------------------
-& $Py -m pip install --target (Join-Path $Staging "site-packages") `
-  -r (Join-Path $PSScriptRoot "requirements-runtime.txt")
+Invoke-Checked "pip install requirements" { & $Py -m pip install --target (Join-Path $Staging "site-packages") `
+  -r (Join-Path $PSScriptRoot "requirements-runtime.txt") }
 
 # --- 5. Vendor pinned Chatterbox + Perth source ---------------------------
-& $Py (Join-Path $PSScriptRoot "vendor_chatterbox.py") --staging $Staging
+Invoke-Checked "vendor chatterbox/perth" { & $Py (Join-Path $PSScriptRoot "vendor_chatterbox.py") --staging $Staging }
 
 # --- 6. Our engine ---------------------------------------------------------
 Copy-Item (Join-Path $Root "engine\voiceforge_engine") `
@@ -85,14 +97,42 @@ Write-Host "TODO: stage pinned LGPL ffmpeg.exe into $Staging\ffmpeg"
 # engine starts on a clean Windows VM with no VC++ redist installed.
 
 # --- 9. Smoke check + manifest ---------------------------------------------
-& $Py -c "import torch; print('torch', torch.__version__, 'cuda', torch.cuda.is_available())"
-& $Py -c "from chatterbox.tts_turbo import ChatterboxTurboTTS; import inspect; assert 'nano' in inspect.signature(ChatterboxTurboTTS.from_local).parameters; print('nano loader OK')"
+Invoke-Checked "smoke: torch" { & $Py -c "import torch; print('torch', torch.__version__, 'cuda', torch.cuda.is_available())" }
+# Import EVERY submodule of the vendored packages, not just the loader
+# class: a missing dependency must fail here in CI, not on the user's
+# PC at Generate time (first Windows test: perth was absent entirely).
+# Also construct the Perth watermarker, which loads its bundled
+# checkpoint data -- that path needs no model pack.
+$Smoke = @'
+import importlib, inspect, pkgutil, sys
+import chatterbox, perth
+failed = []
+for pkg in (chatterbox, perth):
+    for mod in pkgutil.walk_packages(pkg.__path__, pkg.__name__ + "."):
+        try:
+            importlib.import_module(mod.name)
+        except Exception as exc:
+            failed.append(f"{mod.name}: {exc!r}")
+if failed:
+    print("SMOKE IMPORT FAILURES:")
+    print("\n".join(failed))
+    sys.exit(1)
+from chatterbox.tts_turbo import ChatterboxTurboTTS
+assert "nano" in inspect.signature(ChatterboxTurboTTS.from_local).parameters
+assert perth.PerthImplicitWatermarker is not None, "perth watermarker unavailable"
+perth.PerthImplicitWatermarker()
+import torchaudio
+print("smoke OK: all chatterbox/perth submodules import, nano loader present, watermarker loads")
+'@
+$SmokeFile = Join-Path $env:TEMP "voiceforge-smoke.py"
+Set-Content $SmokeFile $Smoke
+Invoke-Checked "smoke: chatterbox/perth imports" { & $Py $SmokeFile }
 # NOTE: no model pack here, so no generation smoke test in CI. Real
 # generation is tested on the target PC after the GET download.
 Get-ChildItem $Staging -Recurse -File |
   Measure-Object Length -Sum |
   ForEach-Object { "runtime bytes: $($_.Sum)" } |
   Set-Content (Join-Path $Staging "RUNTIME-MANIFEST.txt")
-& $Py -m pip freeze --path (Join-Path $Staging "site-packages") |
-  Add-Content (Join-Path $Staging "RUNTIME-MANIFEST.txt")
+Invoke-Checked "pip freeze" { & $Py -m pip freeze --path (Join-Path $Staging "site-packages") |
+  Add-Content (Join-Path $Staging "RUNTIME-MANIFEST.txt") }
 Write-Host "Runtime staged at $Staging"

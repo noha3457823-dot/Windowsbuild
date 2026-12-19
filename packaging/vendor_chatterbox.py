@@ -53,6 +53,8 @@ def vendor(name: str, repo: str, commit: str, src_rel: str,
             shutil.rmtree(dest)
         shutil.copytree(src, dest,
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        if not (dest / "__init__.py").exists():
+            raise SystemExit(f"{name}: vendored {dest} has no __init__.py")
         licence = clone / "LICENSE"
         if licence.exists():
             shutil.copy2(licence, staging / f"LICENSE-{name}")
@@ -73,10 +75,11 @@ def main() -> int:
     vendor("chatterbox", cb["repo"], cb["commit"], "src/chatterbox",
            staging, record)
     perth = PIN["perth_watermarker"]
-    # Perth repo layout: package dir is perth/ at repo root.
-    # TODO(Windows test): confirm layout at the pinned commit; adjust
-    # src_rel here if upstream moved it.
-    vendor("perth", perth["repo"], perth["commit"], "perth",
+    # Perth repo layout at the pinned commit: package dir is src/perth
+    # (verified 2026-12-19). The first Windows test build used "perth"
+    # here, vendor() exited, the build script did not check the exit
+    # code, and the shipped app had no perth package at all.
+    vendor("perth", perth["repo"], perth["commit"], "src/perth",
            staging, record)
 
     (staging / "VENDORED.json").write_text(json.dumps(record, indent=2))
