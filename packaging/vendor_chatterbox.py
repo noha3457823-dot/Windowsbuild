@@ -25,6 +25,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -34,6 +35,36 @@ PIN = json.loads((HERE / "chatterbox-pin.json").read_text())
 def run(*args: str, cwd: Path | None = None) -> str:
     return subprocess.run(args, cwd=cwd, check=True, capture_output=True,
                           text=True).stdout.strip()
+
+
+def write_dist_info(staging: Path, package: str, clone: Path) -> str:
+    """Write pip-style dist-info for a vendored package.
+
+    chatterbox/__init__.py does ``version("chatterbox-tts")`` via
+    importlib.metadata at import time, so copying source alone is not
+    enough: without dist-info the import raises PackageNotFoundError
+    (an ImportError subclass) and generation fails. Name/Version come
+    from the pinned repo's own pyproject.toml.
+    """
+    project = tomllib.loads((clone / "pyproject.toml").read_text())["project"]
+    dist_name, version = project["name"], project["version"]
+    dist_info = staging / "site-packages" / f"{dist_name.replace('-', '_')}-{version}.dist-info"
+    if dist_info.exists():
+        shutil.rmtree(dist_info)
+    dist_info.mkdir(parents=True)
+    (dist_info / "METADATA").write_text(
+        "Metadata-Version: 2.1\n"
+        f"Name: {dist_name}\n"
+        f"Version: {version}\n"
+        f"Summary: {project.get('description', '')}\n")
+    (dist_info / "top_level.txt").write_text(package + "\n")
+    (dist_info / "INSTALLER").write_text("voiceforge-vendor\n")
+    (dist_info / "RECORD").write_text(
+        f"{package}/__init__.py,,\n"
+        f"{dist_info.name}/METADATA,,\n"
+        f"{dist_info.name}/RECORD,,\n")
+    print(f"dist-info {dist_name} {version} -> {dist_info}")
+    return version
 
 
 def vendor(name: str, repo: str, commit: str, src_rel: str,
@@ -58,7 +89,8 @@ def vendor(name: str, repo: str, commit: str, src_rel: str,
         licence = clone / "LICENSE"
         if licence.exists():
             shutil.copy2(licence, staging / f"LICENSE-{name}")
-        record[name] = {"repo": repo, "commit": commit}
+        version = write_dist_info(staging, name, clone)
+        record[name] = {"repo": repo, "commit": commit, "version": version}
         print(f"vendored {name} @ {commit[:12]} -> {dest}")
 
 
